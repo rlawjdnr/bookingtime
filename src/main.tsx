@@ -7,6 +7,7 @@ import "@stackflow/react";
 import "./styles.css";
 import { hasSupabaseConfig, supabase } from "./lib/supabaseClient";
 import { syncReservationToGoogleSheet } from "./lib/googleSheetsSync";
+import { clinicBreak, getVisibleSlotsForDate, hasClinicBreak, initialSlots, isClinicBreakTime, mergeConfiguredSlots, timeInMinutes, type Slot } from "./lib/bookingSchedule";
 
 import backIcon from "./assets/figma/back.svg";
 import calendarIcon from "./assets/figma/calendar-line.svg";
@@ -60,14 +61,6 @@ type StackEntry = {
   route: Route;
 };
 
-type Slot = {
-  id: string;
-  time: string;
-  remaining: number;
-  closed?: boolean;
-  dayGroup?: "weekday" | "thursday" | "saturday";
-};
-
 type Booking = {
   id: string;
   patientName: string;
@@ -101,6 +94,8 @@ type TimeBlockRow = {
   capacity: number;
   is_open: boolean;
   sort_order?: number;
+  valid_from?: string | null;
+  valid_until?: string | null;
 };
 
 type ClinicSettings = {
@@ -200,29 +195,8 @@ const fallbackClinic = {
   openDays: 7,
 };
 
-const initialSlots: Slot[] = [
-  { id: "weekday-0930", time: "9:30", remaining: 5, dayGroup: "weekday" },
-  { id: "weekday-1010", time: "10:10", remaining: 5, dayGroup: "weekday" },
-  { id: "weekday-1045", time: "10:45", remaining: 5, dayGroup: "weekday" },
-  { id: "weekday-1120", time: "11:20", remaining: 5, dayGroup: "weekday" },
-  { id: "weekday-1400", time: "14:00", remaining: 5, dayGroup: "weekday" },
-  { id: "weekday-1450", time: "14:50", remaining: 5, dayGroup: "weekday" },
-  { id: "weekday-1530", time: "15:30", remaining: 5, dayGroup: "weekday" },
-  { id: "weekday-1630", time: "16:30", remaining: 5, dayGroup: "weekday" },
-  { id: "weekday-1710", time: "17:10", remaining: 5, dayGroup: "weekday" },
-  { id: "thursday-1400", time: "14:00", remaining: 5, dayGroup: "thursday" },
-  { id: "thursday-1440", time: "14:40", remaining: 5, dayGroup: "thursday" },
-  { id: "thursday-1520", time: "15:20", remaining: 5, dayGroup: "thursday" },
-  { id: "thursday-1600", time: "16:00", remaining: 5, dayGroup: "thursday" },
-  { id: "thursday-1640", time: "16:40", remaining: 4, dayGroup: "thursday" },
-  { id: "thursday-1720", time: "17:20", remaining: 4, dayGroup: "thursday" },
-  { id: "saturday-0930", time: "9:30", remaining: 5, dayGroup: "saturday" },
-  { id: "saturday-1010", time: "10:10", remaining: 5, dayGroup: "saturday" },
-  { id: "saturday-1045", time: "10:45", remaining: 5, dayGroup: "saturday" },
-  { id: "saturday-1120", time: "11:20", remaining: 5, dayGroup: "saturday" },
-  { id: "saturday-1210", time: "12:10", remaining: 5, dayGroup: "saturday" },
-];
 const defaultSlotId = "weekday-1400";
+const fallbackSlots = mergeConfiguredSlots([]);
 
 const fallbackTreatments: TreatmentOption[] = [
   { id: "none", label: otherTreatmentLabel, isOpen: true, sortOrder: 0 },
@@ -395,9 +369,17 @@ class SyncReadyAppointmentStore implements AppointmentStore {
 
   async list() {
     if (this.isRemoteReady && supabase) {
-      const { data, error } = await supabase.from("reservations").select("*").order("created_at", { ascending: false });
-      if (error) throw error;
-      this.bookings = (data || []).map(fromReservationRow);
+      const rows: ReservationRow[] = [];
+      // Supabase caps each response; occupancy must include every reservation.
+      for (let offset = 0; ; offset += 1000) {
+        const { data, error } = await supabase.from("reservations").select("*")
+          .order("created_at", { ascending: false }).order("id", { ascending: false })
+          .range(offset, offset + 999);
+        if (error) throw error;
+        rows.push(...(data ?? []));
+        if (!data || data.length < 1000) break;
+      }
+      this.bookings = rows.map(fromReservationRow);
     }
 
     return this.bookings;
@@ -408,10 +390,9 @@ class SyncReadyAppointmentStore implements AppointmentStore {
       const { data, error } = await supabase
         .from("appointment_time_blocks")
         .select("*")
-        .eq("is_open", true)
         .order("sort_order", { ascending: true });
       if (error) throw error;
-      if (data?.length) return mergeConfiguredSlots(data.map(fromTimeBlockRow));
+      return mergeConfiguredSlots((data ?? []).map(fromTimeBlockRow));
     }
 
     return initialSlots;
@@ -544,6 +525,8 @@ class SyncReadyAppointmentStore implements AppointmentStore {
         capacity: slot.remaining,
         is_open: !slot.closed,
         sort_order: sortOrder,
+        valid_from: slot.validFrom ?? null,
+        valid_until: slot.validUntil ?? null,
         updated_at: new Date().toISOString(),
       });
       if (error) throw error;
@@ -563,6 +546,8 @@ class SyncReadyAppointmentStore implements AppointmentStore {
       capacity: Math.max(0, slot.remaining),
       is_open: !slot.closed,
       sort_order: getDefaultSlotSortOrder(slot.id, index),
+      valid_from: slot.validFrom ?? null,
+      valid_until: slot.validUntil ?? null,
       updated_at: nowIso,
     }));
     const rules = makeWaitRulesForInterval(slots, intervalMinutes).map(toWaitRuleRow);
@@ -746,7 +731,7 @@ function App() {
   const [booking, setBooking] = useState<Booking | null>(null);
   const [storedBookings, setStoredBookings] = useState<Booking[]>(storedBookingsOnLoad);
   const [bookings, setBookings] = useState<Booking[]>([]);
-  const [baseSlots, setBaseSlots] = useState<Slot[]>(initialSlots);
+  const [baseSlots, setBaseSlots] = useState<Slot[]>(fallbackSlots);
   const [waitRules, setWaitRules] = useState<WaitRule[]>([]);
   const [clinicSettings, setClinicSettings] = useState<ClinicSettings>(fallbackClinic);
   const [daySettings, setDaySettings] = useState<DaySetting[]>([]);
@@ -803,7 +788,7 @@ function App() {
         .catch(() => {
           if (!isMounted) return;
           setBookings([]);
-          setBaseSlots(initialSlots);
+          setBaseSlots(fallbackSlots);
           setWaitRules([]);
           setClinicSettings(fallbackClinic);
           setDaySettings([]);
@@ -2265,22 +2250,27 @@ function TimeScreen(props: {
 }
 
 function SlotGroup(props: { title: string; slots: Slot[]; selectedDate: Date; selectedId: string; onSelect: (slot: Slot) => void }) {
+  const breakIndex = props.title === "오후" && hasClinicBreak(props.selectedDate)
+    ? props.slots.findIndex((slot) => timeInMinutes(slot.time) >= timeInMinutes(clinicBreak.end))
+    : -1;
   return (
     <section className="slot-section">
       <p>{props.title}</p>
       {props.slots.length ? (
         <div className="slot-grid">
-          {props.slots.map((slot) => {
+          {props.slots.map((slot, index) => {
             const selected = slot.id === props.selectedId && !slot.closed;
             return (
-              <TapButton
-                className={`slot-card ${selected ? "selected" : ""} ${slot.closed ? "closed" : ""}`}
-                key={slot.id}
-                onClick={() => props.onSelect(slot)}
-              >
-                <strong>{slot.time}</strong>
-                <span>{slot.closed ? "접수 마감" : `${slot.remaining}명 남음`}</span>
-              </TapButton>
+              <React.Fragment key={slot.id}>
+                {index === breakIndex && <ClinicBreakNotice />}
+                <TapButton
+                  className={`slot-card ${selected ? "selected" : ""} ${slot.closed ? "closed" : ""}`}
+                  onClick={() => props.onSelect(slot)}
+                >
+                  <strong>{slot.time}</strong>
+                  <span>{slot.closed ? "접수 마감" : `${slot.remaining}명 남음`}</span>
+                </TapButton>
+              </React.Fragment>
             );
           })}
         </div>
@@ -2288,6 +2278,15 @@ function SlotGroup(props: { title: string; slots: Slot[]; selectedDate: Date; se
         <div className="slot-empty">{getEmptySlotSectionMessage(props.selectedDate, props.title)}</div>
       )}
     </section>
+  );
+}
+
+function ClinicBreakNotice() {
+  return (
+    <div className="clinic-break-notice" role="note">
+      <img className="svg-icon" src={waitIcon} alt="" />
+      <span><strong>{clinicBreak.start} ~ {clinicBreak.end}</strong> 휴게시간</span>
+    </div>
   );
 }
 
@@ -2871,7 +2870,7 @@ function AdminApp() {
   const [selectedDate, setSelectedDate] = useState(getToday());
   const [viewDate, setViewDate] = useState(getToday());
   const [bookings, setBookings] = useState<Booking[]>([]);
-  const [baseSlots, setBaseSlots] = useState<Slot[]>(initialSlots);
+  const [baseSlots, setBaseSlots] = useState<Slot[]>(fallbackSlots);
   const [waitRules, setWaitRules] = useState<WaitRule[]>([]);
   const [clinicSettings, setClinicSettings] = useState<ClinicSettings>(fallbackClinic);
   const [daySettings, setDaySettings] = useState<DaySetting[]>([]);
@@ -3218,37 +3217,43 @@ function AdminSlotSection(props: {
   onUpdateReservation: (id: string, updates: Partial<Pick<Booking, "patientName" | "treatment" | "status" | "cancelReason">>) => void;
 }) {
   if (!props.slots.length) return null;
+  const breakIndex = props.title === "오후" && hasClinicBreak(parseBookingDate(props.dateKey))
+    ? props.slots.findIndex((slot) => timeInMinutes(slot.time) >= timeInMinutes(clinicBreak.end))
+    : -1;
 
   return (
     <div className="admin-slot-section">
       <p>{props.title}</p>
-      {props.slots.map((slot) => {
+      {props.slots.map((slot, index) => {
         const slotBookings = props.bookings
           .filter((booking) => booking.date === props.dateKey && booking.time === slot.time)
           .sort((a, b) => compareBookingsByCreatedAt(a, b));
         const confirmedCount = slotBookings.filter((booking) => booking.status === "confirmed").length;
 
         return (
-          <article className="admin-time-card" key={slot.id}>
-            <header>
-              <span>
-                <strong>{slot.time}</strong>
-                <em className={confirmedCount === 0 ? "empty" : undefined}>{confirmedCount}</em>
-              </span>
-              <TapButton className="admin-add-button" onClick={() => props.onAdd(slot)}>
-                <img className="svg-icon" src={adminAddIcon} alt="" />
-                추가
-              </TapButton>
-            </header>
-            {slotBookings.map((booking) => (
-              <div className={`admin-reservation-row ${booking.status === "cancelled" ? "cancelled" : ""}`} key={booking.id}>
-                <AdminStatusSelect booking={booking} onUpdate={(updates) => props.onUpdateReservation(booking.id, updates)} />
-                <span className="admin-patient-name">{booking.patientName}</span>
-                <span className="admin-treatment-value">{booking.treatment}</span>
-                {booking.status === "cancelled" && <span className="admin-cancel-reason">{booking.cancelReason || "관리자 취소"}</span>}
-              </div>
-            ))}
-          </article>
+          <React.Fragment key={slot.id}>
+            {index === breakIndex && <ClinicBreakNotice />}
+            <article className="admin-time-card">
+              <header>
+                <span>
+                  <strong>{slot.time}</strong>
+                  <em className={confirmedCount === 0 ? "empty" : undefined}>{confirmedCount}</em>
+                </span>
+                <TapButton className="admin-add-button" onClick={() => props.onAdd(slot)}>
+                  <img className="svg-icon" src={adminAddIcon} alt="" />
+                  추가
+                </TapButton>
+              </header>
+              {slotBookings.map((booking) => (
+                <div className={`admin-reservation-row ${booking.status === "cancelled" ? "cancelled" : ""}`} key={booking.id}>
+                  <AdminStatusSelect booking={booking} onUpdate={(updates) => props.onUpdateReservation(booking.id, updates)} />
+                  <span className="admin-patient-name">{booking.patientName}</span>
+                  <span className="admin-treatment-value">{booking.treatment}</span>
+                  {booking.status === "cancelled" && <span className="admin-cancel-reason">{booking.cancelReason || "관리자 취소"}</span>}
+                </div>
+              ))}
+            </article>
+          </React.Fragment>
         );
       })}
     </div>
@@ -3790,17 +3795,6 @@ function isPastSlotTime(date: Date, time: string, now = new Date()) {
   return getAppointmentDateTime({ date: toDateKey(date), time }).getTime() <= now.getTime();
 }
 
-function getVisibleSlotsForDate(slots: Slot[], selectedDate: Date) {
-  const dayGroup = getSlotDayGroup(selectedDate);
-  return slots.filter((slot) => (slot.dayGroup ?? "weekday") === dayGroup);
-}
-
-function getSlotDayGroup(date: Date): NonNullable<Slot["dayGroup"]> {
-  if (date.getDay() === 4) return "thursday";
-  if (date.getDay() === 6) return "saturday";
-  return "weekday";
-}
-
 function getClinicStatus(now: Date, slots: Slot[], daySettings: DaySetting[]) {
   const today = startOfDay(now);
   const todaySetting = getDaySetting(daySettings, today);
@@ -3822,21 +3816,9 @@ function getClinicStatus(now: Date, slots: Slot[], daySettings: DaySetting[]) {
   clinicEndsAt.setMinutes(clinicEndsAt.getMinutes() + 45);
 
   if (now.getTime() < firstClinicTime.getTime()) return "진료 전";
+  if (isClinicBreakTime(today, `${now.getHours()}:${now.getMinutes()}`)) return "휴게시간";
   if (now.getTime() <= clinicEndsAt.getTime()) return "진료중";
   return "진료 종료";
-}
-
-function mergeConfiguredSlots(remoteSlots: Slot[]) {
-  const remoteById = new Map(remoteSlots.map((slot) => [slot.id, slot]));
-  return initialSlots.map((slot) => {
-    const remoteSlot = remoteById.get(slot.id);
-    if (!remoteSlot) return slot;
-    return {
-      ...slot,
-      remaining: remoteSlot.remaining,
-      closed: remoteSlot.closed,
-    };
-  });
 }
 
 function getDefaultSlotSortOrder(slotId: string, fallbackIndex: number) {
@@ -3896,6 +3878,8 @@ function fromTimeBlockRow(row: TimeBlockRow): Slot {
     remaining: row.capacity,
     closed: !row.is_open || row.capacity <= 0,
     dayGroup: getDayGroupFromSlotId(row.id),
+    validFrom: row.valid_from,
+    validUntil: row.valid_until,
   };
 }
 
@@ -3963,8 +3947,10 @@ function getWaitMinutesForNextReservation(slot: Slot, selectedDate: Date, bookin
 }
 
 function getReservationErrorMessage(error: unknown) {
-  const message = error instanceof Error ? error.message : String(error || "");
+  const message = error instanceof Error ? error.message : String((error as { message?: string })?.message || error || "");
 
+  if (message.includes("BOOKING_SLOT_FULL")) return "선택한 시간이 마감됐어요. 다른 시간을 선택해주세요";
+  if (message.includes("BOOKING_SLOT_UNAVAILABLE")) return "예약할 수 없는 시간이에요. 다른 시간을 선택해주세요";
   if (message.includes("환경변수")) return message;
   if (message.includes("schema cache") || message.includes("Could not find the table")) return "Supabase SQL을 먼저 실행해주세요";
   if (message.includes("row-level security") || message.includes("RLS")) return "Supabase RLS 설정을 확인해주세요";

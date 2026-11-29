@@ -1,0 +1,117 @@
+export type Slot = {
+  id: string;
+  time: string;
+  remaining: number;
+  closed?: boolean;
+  dayGroup?: "weekday" | "thursday" | "saturday";
+  validFrom?: string | null;
+  validUntil?: string | null;
+};
+
+// The last confirmed reservation was 2026-12-31 when this change was prepared.
+export const scheduleStartDate = "2027-01-01";
+export const previousScheduleEndDate = "2026-12-31";
+export const clinicBreak = { start: "16:10", end: "16:40" };
+
+const legacySlots: Slot[] = [
+  { id: "weekday-0930", time: "9:30", remaining: 5, dayGroup: "weekday" },
+  { id: "weekday-1010", time: "10:10", remaining: 5, dayGroup: "weekday" },
+  { id: "weekday-1045", time: "10:45", remaining: 5, dayGroup: "weekday" },
+  { id: "weekday-1120", time: "11:20", remaining: 5, dayGroup: "weekday" },
+  { id: "weekday-1400", time: "14:00", remaining: 5, dayGroup: "weekday" },
+  { id: "weekday-1450", time: "14:50", remaining: 5, dayGroup: "weekday" },
+  { id: "weekday-1530", time: "15:30", remaining: 5, dayGroup: "weekday" },
+  { id: "weekday-1630", time: "16:30", remaining: 5, dayGroup: "weekday" },
+  { id: "weekday-1710", time: "17:10", remaining: 5, dayGroup: "weekday" },
+  { id: "thursday-1400", time: "14:00", remaining: 5, dayGroup: "thursday" },
+  { id: "thursday-1440", time: "14:40", remaining: 5, dayGroup: "thursday" },
+  { id: "thursday-1520", time: "15:20", remaining: 5, dayGroup: "thursday" },
+  { id: "thursday-1600", time: "16:00", remaining: 5, dayGroup: "thursday" },
+  { id: "thursday-1640", time: "16:40", remaining: 4, dayGroup: "thursday" },
+  { id: "thursday-1720", time: "17:20", remaining: 4, dayGroup: "thursday" },
+  { id: "saturday-0930", time: "9:30", remaining: 5, dayGroup: "saturday" },
+  { id: "saturday-1010", time: "10:10", remaining: 5, dayGroup: "saturday" },
+  { id: "saturday-1045", time: "10:45", remaining: 5, dayGroup: "saturday" },
+  { id: "saturday-1120", time: "11:20", remaining: 5, dayGroup: "saturday" },
+  { id: "saturday-1210", time: "12:10", remaining: 5, dayGroup: "saturday" },
+];
+
+export const morningSchedule = [
+  { time: "9:30", capacity: 3, previousTime: "9:30" },
+  { time: "9:45", capacity: 2, previousTime: "9:30" },
+  { time: "10:10", capacity: 3, previousTime: "10:10" },
+  { time: "10:25", capacity: 2, previousTime: "10:10" },
+  { time: "10:45", capacity: 3, previousTime: "10:45" },
+  { time: "11:00", capacity: 2, previousTime: "10:45" },
+  { time: "11:20", capacity: 3, previousTime: "11:20" },
+  { time: "11:30", capacity: 2, previousTime: "11:20" },
+];
+
+export const initialSlots: Slot[] = [
+  ...legacySlots.map((slot) => ({
+    ...slot,
+    validUntil: timeInMinutes(slot.time) < 12 * 60 || slot.id === "weekday-1630"
+      ? previousScheduleEndDate
+      : null,
+  })),
+  ...(["weekday", "saturday"] as const).flatMap((dayGroup) =>
+    morningSchedule.map(({ time, capacity }) => ({
+      id: `${dayGroup}-${time.replace(":", "").padStart(4, "0")}-20270101`,
+      time,
+      remaining: capacity,
+      dayGroup,
+      validFrom: scheduleStartDate,
+    })),
+  ),
+];
+
+export function timeInMinutes(time: string) {
+  const [hours, minutes] = time.split(":").map(Number);
+  return hours * 60 + minutes;
+}
+
+function dateKey(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+export function getSlotDayGroup(date: Date): NonNullable<Slot["dayGroup"]> {
+  if (date.getDay() === 4) return "thursday";
+  if (date.getDay() === 6) return "saturday";
+  return "weekday";
+}
+
+export function hasClinicBreak(date: Date) {
+  return dateKey(date) >= scheduleStartDate && date.getDay() !== 0 && date.getDay() !== 6;
+}
+
+export function isClinicBreakTime(date: Date, time: string) {
+  return hasClinicBreak(date) && timeInMinutes(time) >= timeInMinutes(clinicBreak.start)
+    && timeInMinutes(time) < timeInMinutes(clinicBreak.end);
+}
+
+export function getVisibleSlotsForDate(slots: Slot[], date: Date) {
+  const key = dateKey(date);
+  const group = getSlotDayGroup(date);
+  return slots.filter((slot) =>
+    (slot.dayGroup ?? "weekday") === group
+    && (!slot.validFrom || slot.validFrom <= key)
+    && (!slot.validUntil || slot.validUntil >= key)
+    && !isClinicBreakTime(date, slot.time),
+  ).sort((a, b) => timeInMinutes(a.time) - timeInMinutes(b.time));
+}
+
+export function mergeConfiguredSlots(remoteSlots: Slot[]) {
+  const remoteById = new Map(remoteSlots.map((slot) => [slot.id, slot]));
+  // Ignore obsolete, unprefixed database rows. New slots stay closed until migrated.
+  return initialSlots.map((slot) => {
+    const remote = remoteById.get(slot.id);
+    if (!remote) return slot.validFrom ? { ...slot, closed: true } : slot;
+    return {
+      ...slot,
+      remaining: remote.remaining,
+      closed: remote.closed,
+      validFrom: remote.validFrom ?? slot.validFrom,
+      validUntil: remote.validUntil ?? slot.validUntil,
+    };
+  });
+}

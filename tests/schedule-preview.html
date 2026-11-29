@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Schedule QA (isolated data)</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import { initialSlots } from "/src/lib/bookingSchedule.ts";
+      const params = new URLSearchParams(location.search);
+      const day = params.get("date") || "2027-01-04";
+      const storage = new Map();
+      Storage.prototype.getItem = function(key) { return storage.get(key) ?? null; };
+      Storage.prototype.setItem = function(key, value) { storage.set(key, String(value)); };
+      Storage.prototype.removeItem = function(key) { storage.delete(key); };
+      const RealDate = Date;
+      const now = new RealDate(`${day}T08:00:00+09:00`).getTime();
+      window.Date = class extends RealDate {
+        constructor(...args) { super(...(args.length ? args : [now])); }
+        static now() { return now; }
+      };
+      if (params.has("admin")) {
+        storage.set("bookingtime-admin-authenticated", JSON.stringify({ expiresAt: now + 60000 }));
+        history.replaceState(null, "", "/admin/?scheduleQA=1");
+      }
+      const tables = {
+        reservations: [],
+        appointment_time_blocks: initialSlots.map((slot) => ({
+          id: slot.id, time_label: slot.time, capacity: slot.remaining, is_open: true,
+          valid_from: slot.validFrom, valid_until: slot.validUntil,
+        })),
+        clinic_settings: { clinic_name: "김한의원", phone: "055-335-9799", open_days: 20 },
+        clinic_day_settings: [],
+        treatment_options: [{ id: "acupuncture", label: "침 치료", is_open: true, sort_order: 1 }],
+        wait_time_rules: [],
+      };
+      const realFetch = window.fetch.bind(window);
+      window.fetch = async (input, options) => {
+        const url = new URL(typeof input === "string" ? input : input.url, location.href);
+        if (url.origin === location.origin && !url.pathname.startsWith("/api/")) return realFetch(input, options);
+        if ((options?.method || "GET") !== "GET") throw new Error("QA blocks all remote writes");
+        const table = url.pathname.split("/").pop();
+        return new Response(JSON.stringify(tables[table] ?? []), { headers: { "Content-Type": "application/json" } });
+      };
+      // This fixture must never join production realtime channels.
+      window.WebSocket = class extends EventTarget {
+        static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3;
+        readyState = 3;
+        send() {} close() {}
+      };
+      await import("/src/main.tsx");
+    </script>
+  </body>
+</html>
