@@ -7,6 +7,7 @@ import { getVisibleSlotsForDate, initialSlots } from "../src/lib/bookingSchedule
 
 const schema = readFileSync(new URL("../supabase/schema.sql", import.meta.url), "utf8");
 const migration = readFileSync(new URL("../supabase/migrations/202611290001_version_booking_schedule.sql", import.meta.url), "utf8");
+const earlyMigration = readFileSync(new URL("../supabase/migrations/202612030001_enable_early_saturday_schedule.sql", import.meta.url), "utf8");
 
 async function setup() {
   const db = new PGlite();
@@ -34,20 +35,34 @@ test("migration preserves every existing reservation and legacy slot capacity", 
     await reserve(db, "2026-12-31", "16:40");
     const before = await db.query("select * from reservations order by id");
     await db.exec(migration);
+    await db.exec(earlyMigration);
     assert.deepEqual((await db.query("select * from reservations order by id")).rows, before.rows);
     assert.equal((await db.query("select capacity from appointment_time_blocks where id = 'weekday-0930'")).rows[0].capacity, 5);
     assert.deepEqual((await db.query("select wait_minutes from wait_time_rules where time_block_id = 'weekday-0945-20270101' order by reservation_order")).rows.map((r) => r.wait_minutes), [2, 4]);
+    assert.deepEqual((await db.query("select wait_minutes from wait_time_rules where time_block_id = 'saturday-0945-20261226' order by reservation_order")).rows.map((r) => r.wait_minutes), [2, 4]);
 
     const remote = (await db.query("select *, valid_from::text as valid_from, valid_until::text as valid_until from appointment_time_blocks")).rows.map((r) => ({
       id: r.id, time: r.time_label, remaining: r.capacity, closed: !r.is_open,
       validFrom: r.valid_from, validUntil: r.valid_until,
       dayGroup: r.id.split("-")[0],
     }));
-    for (const key of ["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02", "2027-01-07"]) {
+    for (const key of ["2026-12-26", "2026-12-28", "2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02", "2027-01-07"]) {
       const day = new Date(`${key}T12:00:00`);
       const summarize = (s) => [s.id, s.time, s.remaining];
       assert.deepEqual(getVisibleSlotsForDate(remote, day).map(summarize), getVisibleSlotsForDate(initialSlots, day).map(summarize));
     }
+  } finally { await db.close(); }
+});
+
+test("early schedule activation aborts if a confirmed booking is added to the selected date", async () => {
+  const db = await setup();
+  try {
+    await db.exec(migration);
+    const id = await reserve(db, "2026-12-26", "9:30");
+    await assert.rejects(db.exec(earlyMigration), /SCHEDULE_CHANGE_CONFLICT/);
+    await db.exec("rollback");
+    assert.equal((await db.query("select id from reservations")).rows[0].id, id);
+    assert.equal((await db.query("select count(*)::integer as n from appointment_time_blocks where id like '%-20261226'")).rows[0].n, 0);
   } finally { await db.close(); }
 });
 
@@ -66,6 +81,15 @@ test("server enforces reduced capacity, released seats, reactivation and old-cli
   const db = await setup();
   try {
     await db.exec(migration);
+    await db.exec(earlyMigration);
+    for (let n = 0; n < 3; n++) await reserve(db, "2026-12-26", "9:30");
+    await assert.rejects(reserve(db, "2026-12-26", "9:30"), /BOOKING_SLOT_FULL/);
+    await reserve(db, "2026-12-26", "9:45");
+    await reserve(db, "2026-12-26", "9:45");
+    await assert.rejects(reserve(db, "2026-12-26", "9:45"), /BOOKING_SLOT_FULL/);
+    for (let n = 0; n < 5; n++) await reserve(db, "2026-12-26", "12:10");
+    await assert.rejects(reserve(db, "2026-12-26", "12:10"), /BOOKING_SLOT_FULL/);
+
     const first = await reserve(db, "2027-01-04", "9:30");
     await reserve(db, "2027-01-04", "09:30");
     await reserve(db, "2027-01-04", "9:30");

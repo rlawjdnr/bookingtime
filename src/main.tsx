@@ -2284,7 +2284,6 @@ function SlotGroup(props: { title: string; slots: Slot[]; selectedDate: Date; se
 function ClinicBreakNotice() {
   return (
     <div className="clinic-break-notice" role="note">
-      <img className="svg-icon" src={waitIcon} alt="" />
       <span><strong>{clinicBreak.start} ~ {clinicBreak.end}</strong> 휴게시간</span>
     </div>
   );

@@ -1074,20 +1074,21 @@ a {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 12px;
   margin: 8px 0;
-  padding: 14px 8px;
-  border-top: 1px solid #eeeff1;
-  border-bottom: 1px solid #eeeff1;
+  padding: 8px 0;
   color: #595f6e;
   font-size: 14px;
   line-height: 20px;
 }
 
-.clinic-break-notice .svg-icon {
-  width: 16px;
-  height: 16px;
-  flex-shrink: 0;
+.clinic-break-notice::before,
+.clinic-break-notice::after {
+  content: "";
+  flex: 1 1 auto;
+  min-width: 12px;
+  height: 1px;
+  background: #dfe1e4;
 }
 
 .clinic-break-notice strong {

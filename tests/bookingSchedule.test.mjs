@@ -21,6 +21,14 @@ test("new weekday and Saturday mornings have the eight requested times and capac
   }
 });
 
+test("the first unbooked Saturday uses the new schedule without changing later booked dates", () => {
+  assert.deepEqual(morningOn("2026-12-26").map((s) => [s.time, s.remaining]), morningSchedule.map((s) => [s.time, s.capacity]));
+  assert.equal(slotsOn("2026-12-26").filter((s) => s.time === "9:30").length, 1);
+  assert.ok(slotsOn("2026-12-26").some((s) => s.time === "12:10"));
+  assert.deepEqual(morningOn("2026-12-28").map((s) => [s.time, s.remaining]), [["9:30", 5], ["10:10", 5], ["10:45", 5], ["11:20", 5]]);
+  assert.ok(slotsOn("2026-12-30").some((s) => s.time === "16:30"));
+});
+
 test("Thursday mornings stay closed and Saturday 12:10 stays unchanged", () => {
   assert.equal(morningOn("2026-12-31").length, 0);
   assert.equal(morningOn("2027-01-07").length, 0);
