@@ -12,6 +12,7 @@ export type Slot = {
 export const scheduleStartDate = "2027-01-01";
 export const previousScheduleEndDate = "2026-12-31";
 export const earlySaturdayScheduleDate = "2026-12-26";
+export const oneDaySaturdayMorningScheduleDate = "2026-12-24";
 export const clinicBreak = { start: "16:10", end: "16:40" };
 
 const legacySlots: Slot[] = [
@@ -63,6 +64,14 @@ export const initialSlots: Slot[] = [
     validFrom: earlySaturdayScheduleDate,
     validUntil: earlySaturdayScheduleDate,
   })),
+  ...morningSchedule.map(({ time, capacity }) => ({
+    id: `thursday-${time.replace(":", "").padStart(4, "0")}-20261224`,
+    time,
+    remaining: capacity,
+    dayGroup: "thursday" as const,
+    validFrom: oneDaySaturdayMorningScheduleDate,
+    validUntil: oneDaySaturdayMorningScheduleDate,
+  })),
   ...(["weekday", "saturday"] as const).flatMap((dayGroup) =>
     morningSchedule.map(({ time, capacity }) => ({
       id: `${dayGroup}-${time.replace(":", "").padStart(4, "0")}-20270101`,
@@ -103,6 +112,7 @@ export function getVisibleSlotsForDate(slots: Slot[], date: Date) {
   const group = getSlotDayGroup(date);
   return slots.filter((slot) =>
     (slot.dayGroup ?? "weekday") === group
+    && (key !== oneDaySaturdayMorningScheduleDate || slot.validFrom === key)
     && !(key === earlySaturdayScheduleDate && group === "saturday" && !slot.validFrom && timeInMinutes(slot.time) < 12 * 60)
     && (!slot.validFrom || slot.validFrom <= key)
     && (!slot.validUntil || slot.validUntil >= key)
