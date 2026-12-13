@@ -9,6 +9,7 @@ const schema = readFileSync(new URL("../supabase/schema.sql", import.meta.url), 
 const migration = readFileSync(new URL("../supabase/migrations/202611290001_version_booking_schedule.sql", import.meta.url), "utf8");
 const earlyMigration = readFileSync(new URL("../supabase/migrations/202612030001_enable_early_saturday_schedule.sql", import.meta.url), "utf8");
 const oneDayMigration = readFileSync(new URL("../supabase/migrations/202612120001_one_day_saturday_morning_schedule.sql", import.meta.url), "utf8");
+const revisedScheduleMigration = readFileSync(new URL("../supabase/migrations/202612130001_adjust_schedule_from_dec28.sql", import.meta.url), "utf8");
 
 async function setup() {
   const db = new PGlite();
@@ -38,6 +39,7 @@ test("migration preserves every existing reservation and legacy slot capacity", 
     await db.exec(migration);
     await db.exec(earlyMigration);
     await db.exec(oneDayMigration);
+    await db.exec(revisedScheduleMigration);
     assert.deepEqual((await db.query("select * from reservations order by id")).rows, before.rows);
     assert.equal((await db.query("select capacity from appointment_time_blocks where id = 'weekday-0930'")).rows[0].capacity, 5);
     assert.deepEqual((await db.query("select wait_minutes from wait_time_rules where time_block_id = 'weekday-0945-20270101' order by reservation_order")).rows.map((r) => r.wait_minutes), [2, 4]);
@@ -53,7 +55,7 @@ test("migration preserves every existing reservation and legacy slot capacity", 
       const summarize = (s) => [s.id, s.time, s.remaining];
       const expected = getVisibleSlotsForDate(initialSlots, day).map(summarize);
       if (key === "2026-12-24") {
-        assert.equal(expected.length, 8);
+        assert.equal(expected.length, 5);
         assert.ok(expected.every(([id]) => id.endsWith("-20261224")));
       }
       assert.deepEqual(getVisibleSlotsForDate(remote, day).map(summarize), expected);
@@ -79,13 +81,15 @@ test("December 24 uses only the one-day Saturday morning pattern and preserves o
     await db.exec(migration);
     await db.exec(earlyMigration);
     await db.exec(oneDayMigration);
-    const slots = (await db.query(`select id, capacity from appointment_time_blocks where id like '%-20261224' order by sort_order`)).rows;
-    assert.equal(slots.length, 8);
-    assert.deepEqual(slots.map((slot) => Number(slot.capacity)), [3, 2, 3, 2, 3, 2, 3, 2]);
-    for (let n = 0; n < 3; n++) await reserve(db, "2026-12-24", "9:30");
+    await db.exec(revisedScheduleMigration);
+    const slots = (await db.query(`select id, capacity from appointment_time_blocks where id like '%-20261224' and valid_from = date '2026-12-24' and valid_until = date '2026-12-24' order by sort_order`)).rows;
+    assert.equal(slots.length, 5);
+    assert.deepEqual(slots.map((slot) => Number(slot.capacity)), [5, 5, 5, 5, 5]);
+    for (let n = 0; n < 5; n++) await reserve(db, "2026-12-24", "9:30");
     await assert.rejects(reserve(db, "2026-12-24", "9:30"), /BOOKING_SLOT_FULL/);
     await assert.rejects(reserve(db, "2026-12-24", "14:00"), /BOOKING_SLOT_UNAVAILABLE/);
-    await assert.rejects(reserve(db, "2026-12-24", "12:10"), /BOOKING_SLOT_UNAVAILABLE/);
+    for (let n = 0; n < 5; n++) await reserve(db, "2026-12-24", "12:10");
+    await assert.rejects(reserve(db, "2026-12-24", "12:10"), /BOOKING_SLOT_FULL/);
     await reserve(db, "2026-12-25", "9:30");
   } finally { await db.close(); }
 });
@@ -120,6 +124,7 @@ test("server enforces reduced capacity, released seats, reactivation and old-cli
     await db.exec(migration);
     await db.exec(earlyMigration);
     await db.exec(oneDayMigration);
+    await db.exec(revisedScheduleMigration);
     for (let n = 0; n < 3; n++) await reserve(db, "2026-12-26", "9:30");
     await assert.rejects(reserve(db, "2026-12-26", "9:30"), /BOOKING_SLOT_FULL/);
     await reserve(db, "2026-12-26", "9:45");
@@ -142,12 +147,16 @@ test("server enforces reduced capacity, released seats, reactivation and old-cli
     await assert.rejects(db.query("update reservations set appointment_time = '9:30' where id = $1", [other]), /BOOKING_SLOT_FULL/);
     // Editing an existing booking without changing its slot must remain possible.
     await db.query("update reservations set status = 'confirmed', patient_name = 'Edited test' where id = $1", [other]);
-    await assert.rejects(reserve(db, "2027-01-04", "16:30"), /BOOKING_SLOT_UNAVAILABLE/);
+    await reserve(db, "2027-01-04", "16:30");
+    for (let n = 0; n < 4; n++) await reserve(db, "2027-01-04", "17:10");
+    await assert.rejects(reserve(db, "2027-01-04", "17:10"), /BOOKING_SLOT_FULL/);
     await assert.rejects(reserve(db, "2027-01-04", "10:15"), /BOOKING_SLOT_UNAVAILABLE/);
     await assert.rejects(reserve(db, "2027-01-07", "9:30"), /BOOKING_SLOT_UNAVAILABLE/);
+    await reserve(db, "2027-01-07", "16:30");
+    await reserve(db, "2027-01-07", "17:10");
     await assert.rejects(reserve(db, "2027-01-04", "25:00"), /BOOKING_SLOT_UNAVAILABLE/);
-    await reserve(db, "2027-01-07", "16:40");
-    await reserve(db, "2027-01-02", "12:10");
+    await assert.rejects(reserve(db, "2027-01-07", "16:40"), /BOOKING_SLOT_UNAVAILABLE/);
+    await assert.rejects(reserve(db, "2027-01-02", "12:10"), /BOOKING_SLOT_UNAVAILABLE/);
     await reserve(db, "2026-12-30", "16:30");
   } finally { await db.close(); }
 });

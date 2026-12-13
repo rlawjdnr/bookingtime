@@ -9,11 +9,11 @@ export type Slot = {
 };
 
 // The last confirmed reservation was 2026-12-31 when this change was prepared.
-export const scheduleStartDate = "2027-01-01";
-export const previousScheduleEndDate = "2026-12-31";
+export const scheduleStartDate = "2026-12-28";
+export const previousScheduleEndDate = "2026-12-27";
 export const earlySaturdayScheduleDate = "2026-12-26";
 export const oneDaySaturdayMorningScheduleDate = "2026-12-24";
-export const clinicBreak = { start: "16:10", end: "16:40" };
+export const clinicBreak = { start: "16:10", end: "16:30" };
 
 const legacySlots: Slot[] = [
   { id: "weekday-0930", time: "9:30", remaining: 5, dayGroup: "weekday" },
@@ -49,10 +49,17 @@ export const morningSchedule = [
   { time: "11:30", capacity: 2, previousTime: "11:20" },
 ];
 
+export const afternoonSchedule = [
+  { time: "16:30", capacity: 5 },
+  { time: "17:10", capacity: 4 },
+];
+
 export const initialSlots: Slot[] = [
   ...legacySlots.map((slot) => ({
     ...slot,
-    validUntil: timeInMinutes(slot.time) < 12 * 60 || slot.id === "weekday-1630"
+    validUntil: timeInMinutes(slot.time) < 12 * 60 || [
+      "weekday-1630", "weekday-1710", "thursday-1640", "thursday-1720", "saturday-1210",
+    ].includes(slot.id)
       ? previousScheduleEndDate
       : null,
   })),
@@ -64,10 +71,10 @@ export const initialSlots: Slot[] = [
     validFrom: earlySaturdayScheduleDate,
     validUntil: earlySaturdayScheduleDate,
   })),
-  ...morningSchedule.map(({ time, capacity }) => ({
+  ...legacySlots.filter((slot) => slot.dayGroup === "saturday").map(({ time, remaining }) => ({
     id: `thursday-${time.replace(":", "").padStart(4, "0")}-20261224`,
     time,
-    remaining: capacity,
+    remaining,
     dayGroup: "thursday" as const,
     validFrom: oneDaySaturdayMorningScheduleDate,
     validUntil: oneDaySaturdayMorningScheduleDate,
@@ -75,6 +82,15 @@ export const initialSlots: Slot[] = [
   ...(["weekday", "saturday"] as const).flatMap((dayGroup) =>
     morningSchedule.map(({ time, capacity }) => ({
       id: `${dayGroup}-${time.replace(":", "").padStart(4, "0")}-20270101`,
+      time,
+      remaining: capacity,
+      dayGroup,
+      validFrom: scheduleStartDate,
+    })),
+  ),
+  ...(["weekday", "thursday"] as const).flatMap((dayGroup) =>
+    afternoonSchedule.map(({ time, capacity }) => ({
+      id: `${dayGroup}-${time.replace(":", "")}-20261228`,
       time,
       remaining: capacity,
       dayGroup,
