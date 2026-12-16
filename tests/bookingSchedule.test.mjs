@@ -25,19 +25,22 @@ test("new weekday and Saturday schedules start December 28", () => {
 });
 
 test("the first unbooked Saturday uses the new schedule without changing later booked dates", () => {
-  assert.deepEqual(morningOn("2026-12-26").map((s) => [s.time, s.remaining]), morningSchedule.map((s) => [s.time, s.capacity]));
+  assert.deepEqual(slotsOn("2026-12-26").filter((s) => Number(s.time.split(":")[0]) < 13).map((s) => [s.time, s.remaining]), [
+    ...morningSchedule.map((s) => [s.time, s.capacity]), ["12:10", 5],
+  ]);
   assert.equal(slotsOn("2026-12-26").filter((s) => s.time === "9:30").length, 1);
   assert.ok(slotsOn("2026-12-26").some((s) => s.time === "12:10"));
   assert.deepEqual(morningOn("2026-12-27").map((s) => [s.time, s.remaining]), [["9:30", 5], ["10:10", 5], ["10:45", 5], ["11:20", 5]]);
   assert.ok(slotsOn("2026-12-27").some((s) => s.time === "16:30"));
 });
 
-test("Thursday mornings stay closed and Saturday 12:10 stays unchanged", () => {
+test("Thursday mornings stay closed and Saturday 12:10 remains available", () => {
   assert.equal(morningOn("2026-12-31").length, 0);
   assert.equal(morningOn("2027-01-07").length, 0);
   assert.deepEqual(slotsOn("2026-12-31").map((s) => [s.time, s.remaining]), slotsOn("2027-01-07").map((s) => [s.time, s.remaining]));
   assert.equal(slotsOn("2026-12-26").find((s) => s.time === "12:10").remaining, 5);
-  assert.equal(slotsOn("2027-01-02").some((s) => s.time === "12:10"), false);
+  assert.equal(slotsOn("2027-01-02").find((s) => s.time === "12:10").remaining, 5);
+  assert.equal(slotsOn("2027-01-04").some((s) => s.time === "12:10"), false);
   assert.equal(hasClinicBreak(date("2026-12-26")), false);
 });
 
