@@ -8,7 +8,7 @@ import "./styles.css";
 import { NewYearGreeting, isNewYearGreetingVisible, rememberNewYearGreetingDismissal, wasNewYearGreetingDismissed } from "./newYearGreeting";
 import { hasSupabaseConfig, supabase } from "./lib/supabaseClient";
 import { syncReservationToGoogleSheet } from "./lib/googleSheetsSync";
-import { clinicBreak, getVisibleSlotsForDate, hasClinicBreak, initialSlots, isClinicBreakTime, mergeConfiguredSlots, timeInMinutes, type Slot } from "./lib/bookingSchedule";
+import { clinicBreak, getVisibleSlotsForDate, hasClinicBreak, initialSlots, isClinicBreakTime, mergeConfiguredSlots, timeInMinutes, withSlotAvailability, type AvailableSlot, type Slot } from "./lib/bookingSchedule";
 
 import backIcon from "./assets/figma/back.svg";
 import calendarIcon from "./assets/figma/calendar-line.svg";
@@ -3154,7 +3154,7 @@ function AdminReservationList({
 }: {
   bookings: Booking[];
   selectedDate: Date;
-  slots: Slot[];
+  slots: AvailableSlot[];
   treatmentLabels: Treatment[];
   onOpenCalendar?: () => void;
   onMoveDate?: (offset: -1 | 1) => void;
@@ -3217,7 +3217,7 @@ function AdminSlotSection(props: {
   title: string;
   dateKey: string;
   bookings: Booking[];
-  slots: Slot[];
+  slots: AvailableSlot[];
   treatmentLabels: Treatment[];
   onAdd: (slot: Slot) => void;
   onUpdateReservation: (id: string, updates: Partial<Pick<Booking, "patientName" | "treatment" | "status" | "cancelReason">>) => void;
@@ -3243,7 +3243,11 @@ function AdminSlotSection(props: {
               <header>
                 <span>
                   <strong>{slot.time}</strong>
-                  <em className={confirmedCount === 0 ? "empty" : undefined}>{confirmedCount}/{slot.remaining}</em>
+                  <em
+                    className={confirmedCount === 0 ? "empty" : undefined}
+                    title="전체 정원 / 예약 가능 인원"
+                    aria-label={`전체 정원 ${slot.capacity}명, 예약 가능 ${slot.remaining}명`}
+                  >{slot.capacity}/{slot.remaining}</em>
                 </span>
                 <TapButton className="admin-add-button" onClick={() => props.onAdd(slot)}>
                   <img className="svg-icon" src={adminAddIcon} alt="" />
@@ -3787,12 +3791,11 @@ function applyBookingsToSlots(slots: Slot[], selectedDate: Date, bookings: Booki
     const confirmedCount = bookings.filter(
       (item) => item.status === "confirmed" && item.date === dateKey && item.time === slot.time,
     ).length;
-    const remaining = Math.max(0, slot.remaining - confirmedCount);
+    const availableSlot = withSlotAvailability(slot, confirmedCount);
 
     return {
-      ...slot,
-      remaining,
-      closed: forceClosed || slot.closed || remaining <= 0 || isPastSlotTime(selectedDate, slot.time, now),
+      ...availableSlot,
+      closed: forceClosed || slot.closed || availableSlot.remaining <= 0 || isPastSlotTime(selectedDate, slot.time, now),
     };
   });
 }
@@ -4682,7 +4685,10 @@ function getMostCommonWaitInterval(intervals: number[]) {
 
 async function verifyAdminPassword(password: string) {
   const normalizedPassword = password.trim();
-  if (import.meta.env.DEV) return normalizedPassword === "3359799@";
+  if (import.meta.env.DEV) {
+    const devPassword = import.meta.env.VITE_DEV_ADMIN_PASSWORD;
+    return typeof devPassword === "string" && devPassword.length > 0 && normalizedPassword === devPassword;
+  }
 
   try {
     const response = await fetch("/api/admin-login", {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { afternoonSchedule, getVisibleSlotsForDate, hasClinicBreak, initialSlots, isClinicBreakTime, mergeConfiguredSlots, morningSchedule, thursdayAfternoonSchedule } from "../src/lib/bookingSchedule.ts";
+import { afternoonSchedule, getVisibleSlotsForDate, hasClinicBreak, initialSlots, isClinicBreakTime, mergeConfiguredSlots, morningSchedule, thursdayAfternoonSchedule, withSlotAvailability } from "../src/lib/bookingSchedule.ts";
 
 const date = (key) => new Date(`${key}T12:00:00`);
 const slotsOn = (key, slots = initialSlots) => getVisibleSlotsForDate(slots, date(key));
@@ -82,4 +82,26 @@ test("date filtering is idempotent and does not mutate source slots", () => {
   const filtered = slotsOn("2026-12-28");
   assert.deepEqual(slotsOn("2026-12-28", filtered), filtered);
   assert.deepEqual(initialSlots, original);
+});
+
+
+test("admin slot availability preserves total capacity and displays remaining seats", () => {
+  for (const [capacity, confirmedCount, expected] of [
+    [5, 5, "5/0"], [3, 2, "3/1"], [2, 1, "2/1"],
+    [5, 3, "5/2"], [5, 2, "5/3"], [5, 0, "5/5"], [2, 3, "2/0"],
+  ]) {
+    const slot = { id: "weekday-1400", time: "14:00", remaining: capacity };
+    const availableSlot = withSlotAvailability(slot, confirmedCount);
+    assert.equal(`${availableSlot.capacity}/${availableSlot.remaining}`, expected);
+    assert.equal(slot.remaining, capacity, "configured capacity is not mutated");
+  }
+});
+
+test("date filtering retains capacity separately from remaining seats", () => {
+  const slots = slotsOn("2026-12-28").map((slot) => withSlotAvailability(slot, 1));
+  const result = slotsOn("2026-12-28", slots);
+  assert.deepEqual(result, slots);
+  const first = result.find((slot) => slot.time === "9:30");
+  assert.equal(first.capacity, 3);
+  assert.equal(first.remaining, 2);
 });

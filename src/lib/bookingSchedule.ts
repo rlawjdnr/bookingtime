@@ -8,6 +8,17 @@ export type Slot = {
   validUntil?: string | null;
 };
 
+// Keep the configured capacity separate from the remaining seats after reservations.
+export type AvailableSlot = Slot & { capacity: number };
+
+export function withSlotAvailability(slot: Slot, confirmedCount: number): AvailableSlot {
+  return {
+    ...slot,
+    capacity: slot.remaining,
+    remaining: Math.max(0, slot.remaining - confirmedCount),
+  };
+}
+
 // The last confirmed reservation was 2026-12-31 when this change was prepared.
 export const scheduleStartDate = "2026-12-28";
 export const previousScheduleEndDate = "2026-12-27";
@@ -161,7 +172,7 @@ export function isClinicBreakTime(date: Date, time: string) {
     && timeInMinutes(time) < timeInMinutes(clinicBreak.end);
 }
 
-export function getVisibleSlotsForDate(slots: Slot[], date: Date) {
+export function getVisibleSlotsForDate<T extends Slot>(slots: T[], date: Date) {
   const key = dateKey(date);
   const group = getSlotDayGroup(date);
   return slots.filter((slot) =>
