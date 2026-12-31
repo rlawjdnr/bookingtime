@@ -5,7 +5,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { IconGearLine } from "@karrotmarket/react-monochrome-icon";
 import "@stackflow/react";
 import "./styles.css";
-import { NewYearGreeting, isNewYearGreetingVisible } from "./newYearGreeting";
+import { NewYearGreeting, isNewYearGreetingVisible, rememberNewYearGreetingDismissal, wasNewYearGreetingDismissed } from "./newYearGreeting";
 import { hasSupabaseConfig, supabase } from "./lib/supabaseClient";
 import { syncReservationToGoogleSheet } from "./lib/googleSheetsSync";
 import { clinicBreak, getVisibleSlotsForDate, hasClinicBreak, initialSlots, isClinicBreakTime, mergeConfiguredSlots, timeInMinutes, type Slot } from "./lib/bookingSchedule";
@@ -1817,7 +1817,8 @@ function DateScreen(props: {
   const upcomingBookings = props.bookings.filter(isUpcomingBooking).sort(compareBookingsByAppointmentTime);
   const featuredBooking = upcomingBookings[0] ?? null;
   const shouldShowBookingSummary = props.bookings.length > 0;
-  const showNewYearGreeting = isNewYearGreetingVisible(props.now);
+  const [newYearGreetingDismissed, setNewYearGreetingDismissed] = useState(wasNewYearGreetingDismissed);
+  const showNewYearGreeting = !newYearGreetingDismissed && isNewYearGreetingVisible(props.now);
   const isHolidayNudgeTest = useMemo(() => isChuseokNudgeTestMode(), []);
   const isClinicNoticeTest = useMemo(() => new URLSearchParams(window.location.search).get("clinicNoticeTest") === "1", []);
   const noticeKind = useMemo(() => {
@@ -1890,7 +1891,10 @@ function DateScreen(props: {
             )
           )}
         </AnimatePresence>
-        {showNewYearGreeting && <NewYearGreeting />}
+        {showNewYearGreeting && <NewYearGreeting onDismiss={() => {
+          rememberNewYearGreetingDismissal();
+          setNewYearGreetingDismissed(true);
+        }} />}
         {shouldShowBookingSummary && (
           <motion.div layout transition={holidayNudgeExitSpring}>
             <HomeBookingSummary
