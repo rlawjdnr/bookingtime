@@ -3236,7 +3236,7 @@ function AdminSlotSection(props: {
               <header>
                 <span>
                   <strong>{slot.time}</strong>
-                  <em className={confirmedCount === 0 ? "empty" : undefined}>{confirmedCount}</em>
+                  <em className={confirmedCount === 0 ? "empty" : undefined}>{confirmedCount}/{slot.remaining}</em>
                 </span>
                 <TapButton className="admin-add-button" onClick={() => props.onAdd(slot)}>
                   <img className="svg-icon" src={adminAddIcon} alt="" />

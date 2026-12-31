@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { afternoonSchedule, getVisibleSlotsForDate, hasClinicBreak, initialSlots, isClinicBreakTime, mergeConfiguredSlots, morningSchedule } from "../src/lib/bookingSchedule.ts";
+import { afternoonSchedule, getVisibleSlotsForDate, hasClinicBreak, initialSlots, isClinicBreakTime, mergeConfiguredSlots, morningSchedule, thursdayAfternoonSchedule } from "../src/lib/bookingSchedule.ts";
 
 const date = (key) => new Date(`${key}T12:00:00`);
 const slotsOn = (key, slots = initialSlots) => getVisibleSlotsForDate(slots, date(key));
@@ -37,14 +37,14 @@ test("the first unbooked Saturday uses the new schedule without changing later b
 test("Thursday mornings stay closed and Saturday 12:10 remains available", () => {
   assert.equal(morningOn("2026-12-31").length, 0);
   assert.equal(morningOn("2027-01-07").length, 0);
-  assert.deepEqual(slotsOn("2026-12-31").map((s) => [s.time, s.remaining]), slotsOn("2027-01-07").map((s) => [s.time, s.remaining]));
+  assert.notDeepEqual(slotsOn("2026-12-31").map((s) => [s.time, s.remaining]), slotsOn("2027-01-07").map((s) => [s.time, s.remaining]));
   assert.equal(slotsOn("2026-12-26").find((s) => s.time === "12:10").remaining, 5);
   assert.equal(slotsOn("2027-01-02").find((s) => s.time === "12:10").remaining, 5);
   assert.equal(slotsOn("2027-01-04").some((s) => s.time === "12:10"), false);
   assert.equal(hasClinicBreak(date("2026-12-26")), false);
 });
 
-test("20-minute break ends at 16:30 on weekdays, including Thursday", () => {
+test("weekday break remains while Thursday removes it from January 7", () => {
   const friday = date("2026-12-28");
   assert.equal(isClinicBreakTime(friday, "16:09"), false);
   assert.equal(isClinicBreakTime(friday, "16:10"), true);
@@ -52,8 +52,16 @@ test("20-minute break ends at 16:30 on weekdays, including Thursday", () => {
   assert.equal(isClinicBreakTime(friday, "16:30"), false);
   assert.equal(isClinicBreakTime(friday, "16:40"), false);
   assert.equal(slotsOn("2026-12-28").some((s) => s.time === "16:30"), true);
-  assert.equal(slotsOn("2026-12-31").some((s) => s.time === "16:30"), true);
-  assert.equal(slotsOn("2026-12-31").some((s) => s.time === "17:20"), false);
+  assert.equal(hasClinicBreak(date("2027-01-06")), true);
+  assert.equal(hasClinicBreak(date("2027-01-07")), false);
+  assert.equal(isClinicBreakTime(date("2027-01-07"), "16:20"), false);
+  assert.equal(slotsOn("2027-01-06").some((s) => s.time === "16:30"), true);
+  assert.equal(slotsOn("2027-01-06").some((s) => s.time === "17:10"), true);
+  assert.deepEqual(slotsOn("2027-01-07").filter((s) => Number(s.time.split(":")[0]) >= 13).map((s) => [s.time, s.remaining]), [
+    ["14:00", 5], ["14:40", 5], ["15:20", 5], ["16:00", 5],
+    ...thursdayAfternoonSchedule.map((slot) => [slot.time, slot.capacity]),
+  ]);
+  assert.equal(slotsOn("2027-01-07").some((s) => s.time === "16:30" || s.time === "17:10"), false);
 });
 
 test("closed server slots are not resurrected; unmigrated new slots fail closed", () => {

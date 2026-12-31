@@ -13,6 +13,7 @@ export const scheduleStartDate = "2026-12-28";
 export const previousScheduleEndDate = "2026-12-27";
 export const earlySaturdayScheduleDate = "2026-12-26";
 export const oneDaySaturdayMorningScheduleDate = "2026-12-24";
+export const thursdayScheduleStartDate = "2027-01-07";
 export const clinicBreak = { start: "16:10", end: "16:30" };
 
 const legacySlots: Slot[] = [
@@ -54,6 +55,11 @@ export const afternoonSchedule = [
   { time: "17:10", capacity: 4 },
 ];
 
+export const thursdayAfternoonSchedule = [
+  { time: "16:40", capacity: 3 },
+  { time: "17:20", capacity: 3 },
+];
+
 export const initialSlots: Slot[] = [
   ...legacySlots.map((slot) => ({
     ...slot,
@@ -62,6 +68,14 @@ export const initialSlots: Slot[] = [
     ].includes(slot.id)
       ? previousScheduleEndDate
       : null,
+  })),
+  ...(["16:30", "17:10"] as const).map((time) => ({
+    id: `thursday-${time.replace(":", "")}-20261228`,
+    time,
+    remaining: afternoonSchedule.find((slot) => slot.time === time)!.capacity,
+    dayGroup: "thursday" as const,
+    validFrom: scheduleStartDate,
+    validUntil: "2027-01-06",
   })),
   ...morningSchedule.map(({ time, capacity }) => ({
     id: `saturday-${time.replace(":", "").padStart(4, "0")}-20261226`,
@@ -103,7 +117,7 @@ export const initialSlots: Slot[] = [
     dayGroup: "saturday",
     validFrom: scheduleStartDate,
   },
-  ...(["weekday", "thursday"] as const).flatMap((dayGroup) =>
+  ...(["weekday"] as const).flatMap((dayGroup) =>
     afternoonSchedule.map(({ time, capacity }) => ({
       id: `${dayGroup}-${time.replace(":", "")}-20261228`,
       time,
@@ -112,6 +126,13 @@ export const initialSlots: Slot[] = [
       validFrom: scheduleStartDate,
     })),
   ),
+  ...thursdayAfternoonSchedule.map(({ time, capacity }) => ({
+    id: `thursday-${time.replace(":", "")}-20270107`,
+    time,
+    remaining: capacity,
+    dayGroup: "thursday" as const,
+    validFrom: thursdayScheduleStartDate,
+  })),
 ];
 
 export function timeInMinutes(time: string) {
@@ -130,7 +151,9 @@ export function getSlotDayGroup(date: Date): NonNullable<Slot["dayGroup"]> {
 }
 
 export function hasClinicBreak(date: Date) {
-  return dateKey(date) >= scheduleStartDate && date.getDay() !== 0 && date.getDay() !== 6;
+  const key = dateKey(date);
+  return key >= scheduleStartDate && date.getDay() !== 0 && date.getDay() !== 6
+    && !(date.getDay() === 4 && key >= thursdayScheduleStartDate);
 }
 
 export function isClinicBreakTime(date: Date, time: string) {
